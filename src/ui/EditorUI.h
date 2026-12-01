@@ -175,6 +175,7 @@ public:
     void SetPlaybackState(PlaybackState state);
     void SetPlaybackCommandCallback(std::function<void(const PlaybackCommand&)> cb);
     void SetLoadShowcaseWorkspaceCallback(std::function<void()> cb);
+    void SetOpenBasicsWorkspaceCallback(std::function<void()> cb);
     bool ShouldLoadShowcaseWorkspaceOnStartup() const;
     void SetupDarkTheme() const;
     void SetupLightTheme() const;
@@ -245,6 +246,7 @@ private:
     PlaybackState playbackState_{};
     std::function<void(const PlaybackCommand&)> onPlaybackCommand_;
     std::function<void()> onLoadShowcaseWorkspace_;
+    std::function<void()> onOpenBasicsWorkspace_;
     bool openCreateWorkspacePopup_ = false;
     std::array<char, 128> newWorkspaceNameBuffer_{};
 

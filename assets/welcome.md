@@ -40,4 +40,5 @@ Live C++ + GLSL playground with per-workspace runtime state.
 * Keep uniforms and usage aligned with `scene.cpp` logic.
 
 > **Tip:** workspace labels are indexed (1:, 2:, ...), matching Ctrl+number switching.
+> **New to OpenGL?** Open **Help -> Open OpenGL Basics Workspace** for a hands-on lesson in `scene.cpp`.
 > **Note:** Need deeper runtime details? Open **Help -> Runtime State Guide**.

@@ -7,6 +7,7 @@
 #include <array>
 #include <mutex>
 #include <memory>
+#include <optional>
 #include <queue>
 #include <string>
 #include <thread>
@@ -169,6 +170,11 @@ private:
     bool InitLanShare();
     void UpdateLanShareUiState();
     void HandleLoadShowcaseWorkspaceRequest();
+    // Writes the OpenGL basics lesson to disk. Never overwrites an existing one.
+    std::optional<WorkspaceDescriptor> CreateBasicsWorkspaceFiles();
+    // Creates the lesson the first time JITGL runs; stays gone if the user deletes it.
+    void SeedBasicsWorkspace();
+    void OpenBasicsWorkspace();
     void HandleShareWorkspaceRequest(const std::vector<std::string>& targetPeerIds, bool shareToAll);
     void HandleWorkspaceShareDecision(const std::string& offerId, bool accepted);
     void HandleRequestFirewallAccess();

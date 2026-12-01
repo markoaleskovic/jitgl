@@ -71,6 +71,13 @@ namespace {
     constexpr const char* SHOWCASE_SHADER_ASSET_FALLBACK_PATH = JIT_PROJECT_SOURCE_DIR "/assets/showcase_shader.glsl";
     constexpr const char* SHOWCASE_UNIFORMS_ASSET_FALLBACK_PATH = JIT_PROJECT_SOURCE_DIR "/assets/showcase_uniforms.json";
 
+    constexpr const char* BASICS_WORKSPACE_NAME = "opengl_basics";
+    constexpr const char* BASICS_SEEDED_MARKER_PATH = JIT_PROJECT_BINARY_DIR "/workspace/.opengl_basics_seeded";
+    constexpr const char* BASICS_SCENE_ASSET_PATH = JIT_PROJECT_BINARY_DIR "/assets/opengl_basics_scene.cpp";
+    constexpr const char* BASICS_SHADER_ASSET_PATH = JIT_PROJECT_BINARY_DIR "/assets/opengl_basics_shader.glsl";
+    constexpr const char* BASICS_SCENE_ASSET_FALLBACK_PATH = JIT_PROJECT_SOURCE_DIR "/assets/opengl_basics_scene.cpp";
+    constexpr const char* BASICS_SHADER_ASSET_FALLBACK_PATH = JIT_PROJECT_SOURCE_DIR "/assets/opengl_basics_shader.glsl";
+
     constexpr double MIN_RETRY_SECONDS = 0.15;
     constexpr double MAX_RETRY_SECONDS = 1.95;
     constexpr double RETRY_STEP_SECONDS = 0.2;
@@ -810,6 +817,9 @@ bool Engine::InitUI() {
     });
     ui_->SetLoadShowcaseWorkspaceCallback([this]() {
         HandleLoadShowcaseWorkspaceRequest();
+    });
+    ui_->SetOpenBasicsWorkspaceCallback([this]() {
+        OpenBasicsWorkspace();
     });
 
     return true;
@@ -1559,6 +1569,7 @@ void Engine::SwitchToWorkspace(const std::string& workspaceName, bool focusCppDo
 bool Engine::InitWatcher() {
     workspaceManager_ = std::make_unique<WorkspaceManager>(WORKSPACE_DIR);
     workspaceManager_->Initialize();
+    SeedBasicsWorkspace();
 
     ui_->SetSaveCallback([this](const std::string& path, const std::string& content) {
         const bool ok = workspaceManager_->SaveFile(path, content);
@@ -2151,6 +2162,56 @@ void Engine::HandleLoadShowcaseWorkspaceRequest() {
     }
 
     ui_->AddLogOutput("[Workspace] Showcase workspace loaded from assets.");
+}
+
+std::optional<WorkspaceDescriptor> Engine::CreateBasicsWorkspaceFiles() {
+    if (auto existing = workspaceManager_->GetWorkspace(BASICS_WORKSPACE_NAME); existing.has_value()) {
+        return existing;
+    }
+
+    const auto scene = LoadTextFileWithFallback(BASICS_SCENE_ASSET_PATH, BASICS_SCENE_ASSET_FALLBACK_PATH);
+    const auto shader = LoadTextFileWithFallback(BASICS_SHADER_ASSET_PATH, BASICS_SHADER_ASSET_FALLBACK_PATH);
+    if (!scene.has_value() || !shader.has_value()) {
+        ui_->AddLogOutput("[Workspace Error] OpenGL basics assets are missing.");
+        return std::nullopt;
+    }
+
+    auto descriptor = workspaceManager_->CreateWorkspace(BASICS_WORKSPACE_NAME);
+    if (!descriptor.has_value() ||
+        !workspaceManager_->SaveFile(descriptor->cppPath, *scene) ||
+        !workspaceManager_->SaveFile(descriptor->shaderPath, *shader)) {
+        ui_->AddLogOutput("[Workspace Error] Failed to write the OpenGL basics workspace.");
+        return std::nullopt;
+    }
+    return descriptor;
+}
+
+void Engine::SeedBasicsWorkspace() {
+    if (std::error_code ec; std::filesystem::exists(BASICS_SEEDED_MARKER_PATH, ec)) {
+        return;
+    }
+    if (CreateBasicsWorkspaceFiles().has_value()) {
+        std::ofstream marker(BASICS_SEEDED_MARKER_PATH);
+        marker << "1\n";
+    }
+}
+
+void Engine::OpenBasicsWorkspace() {
+    if (!workspaceManager_) {
+        return;
+    }
+    const auto descriptor = CreateBasicsWorkspaceFiles();
+    if (!descriptor.has_value()) {
+        return;
+    }
+    if (!workspaces_.contains(descriptor->name)) {
+        if (!RegisterWorkspace(*descriptor)) {
+            ui_->AddLogOutput("[Workspace Error] Failed to load the OpenGL basics workspace.");
+            return;
+        }
+        SyncWorkspaceUiState();
+    }
+    SwitchToWorkspace(descriptor->name, true);
 }
 
 bool Engine::ImportWorkspacePackage(const std::string& packageData, const std::string& sourceHint) {

@@ -766,6 +766,10 @@ void EditorUI::SetLoadShowcaseWorkspaceCallback(std::function<void()> cb) {
     onLoadShowcaseWorkspace_ = std::move(cb);
 }
 
+void EditorUI::SetOpenBasicsWorkspaceCallback(std::function<void()> cb) {
+    onOpenBasicsWorkspace_ = std::move(cb);
+}
+
 bool EditorUI::ShouldLoadShowcaseWorkspaceOnStartup() const {
     return loadShowcaseWorkspaceOnStartup_;
 }
@@ -1338,6 +1342,9 @@ void EditorUI::DrawHelpMenu() {
     if (ImGui::MenuItem("Runtime State Guide")) {
         openRuntimeGuidePopupRequested_ = true;
         runtimeGuidePopupOpenedThisSession_ = false;
+    }
+    if (ImGui::MenuItem("Open OpenGL Basics Workspace") && onOpenBasicsWorkspace_) {
+        onOpenBasicsWorkspace_();
     }
     if (ImGui::MenuItem("Showcase Guide")) {
         openShowcaseGuidePopupRequested_ = true;
