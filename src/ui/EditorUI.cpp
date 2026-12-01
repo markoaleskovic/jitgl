@@ -14,7 +14,6 @@
 #include <nfd.hpp>
 
 namespace {
-    constexpr double AUTOSAVE_DEBOUNCE_SECONDS = 0.05;
     constexpr const char* GLSL_VERSION = "#version 330 core";
     constexpr std::size_t MAX_CONSOLE_LINES = 2000;
     constexpr std::size_t MAX_LOG_LINES = 2000;
@@ -463,6 +462,8 @@ void EditorUI::Draw() {
         DrawTextEditorPane();
         DrawConsolePane();
     }
+    // Outside the editor pane so pending edits are still saved in fullscreen.
+    AutosaveDirtyDocuments(ImGui::GetTime());
 
     DrawUniformsTab();
     DrawIncomingWorkspaceSharePopup();
@@ -1935,20 +1936,29 @@ bool EditorUI::DrawEditorTab(Document& doc,
 
 void EditorUI::AutosaveDirtyDocuments(double currentTime) {
     for (auto& doc : openDocuments) {
-        if (!doc.isDirty || (currentTime - doc.lastModifiedTime) < AUTOSAVE_DEBOUNCE_SECONDS) {
+        if (!doc.isDirty || (currentTime - doc.lastModifiedTime) < EDIT_DEBOUNCE_SECONDS) {
             continue;
         }
+        SaveDocument(doc, currentTime);
+    }
+}
 
-        bool saved = false;
-        if (onSaveDocument_) {
-            saved = onSaveDocument_(doc.filepath, doc.lastKnownText);
-        }
+void EditorUI::SaveDocument(Document& doc, double currentTime) {
+    if (onSaveDocument_ && onSaveDocument_(doc.filepath, doc.lastKnownText)) {
+        doc.isDirty = false;
+        AddLogOutput("[AutoSave] " + doc.filename + " committed to disk.");
+        return;
+    }
+    // Restart the debounce so a failing save isn't retried every frame.
+    doc.lastModifiedTime = currentTime;
+    AddLogOutput("[AutoSave Error] Failed to write " + doc.filepath);
+}
 
-        if (saved) {
-            doc.isDirty = false;
-            AddLogOutput("[AutoSave] " + doc.filename + " committed to disk.");
-        } else {
-            AddLogOutput("[AutoSave Error] Failed to write " + doc.filepath);
+void EditorUI::FlushUnsavedDocuments() {
+    const double currentTime = ImGui::GetTime();
+    for (auto& doc : openDocuments) {
+        if (doc.isDirty) {
+            SaveDocument(doc, currentTime);
         }
     }
 }
@@ -1970,8 +1980,6 @@ void EditorUI::DrawEditorTabsArea() {
         if (!pendingDocumentSelectionPath_.empty() && (pendingSelectionConsumed || !pendingSelectionVisible)) {
             pendingDocumentSelectionPath_.clear();
         }
-
-        AutosaveDirtyDocuments(currentTime);
 
         if (!drewAnyDocument) {
             ImGui::TextUnformatted("No files in this workspace.");

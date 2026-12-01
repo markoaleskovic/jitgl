@@ -71,9 +71,9 @@ namespace {
     constexpr const char* SHOWCASE_SHADER_ASSET_FALLBACK_PATH = JIT_PROJECT_SOURCE_DIR "/assets/showcase_shader.glsl";
     constexpr const char* SHOWCASE_UNIFORMS_ASSET_FALLBACK_PATH = JIT_PROJECT_SOURCE_DIR "/assets/showcase_uniforms.json";
 
-    constexpr double MIN_DEBOUNCE_SECONDS = 0.15;
-    constexpr double MAX_DEBOUNCE_SECONDS = 1.95;
-    constexpr double DEBOUNCE_STEP_SECONDS = 0.2;
+    constexpr double MIN_RETRY_SECONDS = 0.15;
+    constexpr double MAX_RETRY_SECONDS = 1.95;
+    constexpr double RETRY_STEP_SECONDS = 0.2;
     constexpr double WATCHER_IGNORE_SECONDS = 1.0;
     constexpr double ERROR_HISTORY_SECONDS = 5.0;
     constexpr std::array<float, 12> FULLSCREEN_QUAD_VERTICES = {
@@ -1746,19 +1746,8 @@ void Engine::QueueCompile(const std::string& workspaceName,
     latestSources_[workspaceName] = source;
     latestUniformDescriptors_[workspaceName] = std::move(uniformDescriptors);
     latestStateAbiHashes_[workspaceName] = stateAbiHash;
-    // Error-heavy workspaces get a longer debounce to avoid compile spam while user is fixing errors.
-    double debounce = MIN_DEBOUNCE_SECONDS;
-    auto errorIt = recentErrors_.find(workspaceName);
-    if (errorIt != recentErrors_.end()) {
-        auto& history = errorIt->second;
-        while (!history.empty() && (nowSeconds - history.front() > ERROR_HISTORY_SECONDS)) {
-            history.pop_front();
-        }
-        debounce += static_cast<double>(history.size()) * DEBOUNCE_STEP_SECONDS;
-        if (debounce > MAX_DEBOUNCE_SECONDS) debounce = MAX_DEBOUNCE_SECONDS;
-    }
-
-    double requestedAt = immediate ? nowSeconds : (nowSeconds + debounce);
+    // Every edit pushes the compile back, so it runs once typing pauses.
+    double requestedAt = immediate ? nowSeconds : (nowSeconds + EditorUI::EDIT_DEBOUNCE_SECONDS);
     auto retryIt = compileRetryAfter_.find(workspaceName);
     if (retryIt != compileRetryAfter_.end() && requestedAt < retryIt->second) {
         requestedAt = retryIt->second;
@@ -2057,6 +2046,8 @@ bool Engine::ActivateProgramForWorkspace(const std::string& workspaceName) {
 
 bool Engine::ExportActiveWorkspace(const std::string& targetPath) const {
     if (activeWorkspaceName_.empty()) return false;
+    // Exporting and sharing package the files on disk.
+    ui_->FlushUnsavedDocuments();
     PersistWorkspaceUniformState(activeWorkspaceName_);
     return workspaceManager_->ExportWorkspace(activeWorkspaceName_, targetPath);
 }
@@ -2298,6 +2289,7 @@ void Engine::HandleShareWorkspaceRequest(const std::vector<std::string>& targetP
         return;
     }
 
+    ui_->FlushUnsavedDocuments();
     PersistWorkspaceUniformState(activeWorkspaceName_);
     auto packageData = workspaceManager_->ExportWorkspacePackage(activeWorkspaceName_);
     if (!packageData.has_value()) {
@@ -2491,12 +2483,12 @@ void Engine::HandleCompileFailure(const CompileResult& result) {
         history.pop_front();
     }
 
-    double debounce = MIN_DEBOUNCE_SECONDS + static_cast<double>(history.size()) * DEBOUNCE_STEP_SECONDS;
-    if (debounce > MAX_DEBOUNCE_SECONDS) {
-        debounce = MAX_DEBOUNCE_SECONDS;
+    double retryDelay = MIN_RETRY_SECONDS + static_cast<double>(history.size()) * RETRY_STEP_SECONDS;
+    if (retryDelay > MAX_RETRY_SECONDS) {
+        retryDelay = MAX_RETRY_SECONDS;
     }
 
-    compileRetryAfter_[result.workspaceName] = now + debounce;
+    compileRetryAfter_[result.workspaceName] = now + retryDelay;
     ui_->SetCompilationStatus(false, true, false);
 }
 
@@ -2727,6 +2719,7 @@ void Engine::Shutdown() {
     shutdown_ = true;
 
     if (ui_) {
+        ui_->FlushUnsavedDocuments();
         ui_->AddLogOutput("[Engine] Shutting down...");
     }
 

@@ -28,6 +28,9 @@ struct Document {
 
 class EditorUI {
 public:
+    // Pause in typing before a document is autosaved and compiled.
+    static constexpr double EDIT_DEBOUNCE_SECONDS = 0.5;
+
     struct MarkdownColors {
         ImVec4 h1, h2, h3, separator;
     };
@@ -141,6 +144,8 @@ public:
     // Highlights the given 1-based lines of a document; an empty map clears them.
     void SetErrorMarkers(const std::string& filepath, const std::map<int, std::string>& markers);
     void SetActiveDocument(const std::string& filepath);
+    // Saves pending edits now, for callers that can't wait for autosave.
+    void FlushUnsavedDocuments();
     void SetSaveCallback(std::function<bool(const std::string&, const std::string&)> cb);
     void SetDocumentChangedCallback(std::function<void(const std::string&, const std::string&)> cb);
     void SetActiveDocumentChangedCallback(std::function<void(const std::string&, const std::string&)> cb);
@@ -274,6 +279,7 @@ private:
                        bool* pendingSelectionVisible,
                        bool* pendingSelectionConsumed);
     void AutosaveDirtyDocuments(double currentTime);
+    void SaveDocument(Document& doc, double currentTime);
     void DrawRendererTab();
     void DrawPlaybackTransportBar();
     void DrawUniformsTab();
