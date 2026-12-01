@@ -39,7 +39,14 @@ public:
     ~JitEngine();
 
     bool Init(const std::string& preamblePath);
-    std::shared_ptr<JitProgram> CompileSource(const std::string& sourceName, const std::string& sourceCode);
+    // On failure, outDiagnostics (when non-null) receives the raw error text.
+    std::shared_ptr<JitProgram> CompileSource(const std::string& sourceName,
+                                              const std::string& sourceCode,
+                                              std::string* outDiagnostics = nullptr);
+    // Checks the source without producing a program.
+    bool CheckSyntax(const std::string& sourceName,
+                     const std::string& sourceCode,
+                     std::string* outDiagnostics = nullptr);
     std::shared_ptr<JitProgram> CompileFile(const std::string& filepath);
     void SetOutputCallback(std::function<void(const std::string&)> cb);
     void Terminate();
@@ -54,6 +61,7 @@ private:
                                  const std::string& fullSource,
                                  std::string* diagnostics) const;
     bool lookupFunctions(const clang::Interpreter& interpreter, JitFunctions* outFunctions);
+    std::string WithPreamble(const std::string& sourceCode) const;
     void log(const std::string& msg);
     bool terminated_ = false;
 };

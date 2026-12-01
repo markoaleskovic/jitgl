@@ -112,6 +112,7 @@ add_executable(jit_ide
     src/core/Engine.cpp
     src/ui/EditorUI.cpp
     src/jit/JitEngine.cpp
+    src/diagnostics/CompileDiagnostics.cpp
     src/uniform/UniformParser.cpp
     src/uniform/UniformRegistry.cpp
     src/watcher/FileWatcher.cpp

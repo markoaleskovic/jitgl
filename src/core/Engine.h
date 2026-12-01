@@ -118,6 +118,8 @@ private:
         std::size_t sourceHash = 0;
         std::uint64_t stateAbiHash = 0;
         std::vector<UniformDescriptor> uniformDescriptors;
+        // When shader.glsl is broken, scene.cpp is only checked, not swapped in.
+        bool shaderValid = true;
     };
 
     struct CompileResult {
@@ -126,6 +128,8 @@ private:
         std::size_t sourceHash = 0;
         std::uint64_t stateAbiHash = 0;
         std::vector<UniformDescriptor> uniformDescriptors;
+        // Raw compiler output; empty on success.
+        std::string diagnostics;
     };
 
     struct CompileFailureState {
@@ -203,7 +207,11 @@ private:
                       bool immediate);
     std::vector<std::string> CollectDueCompiles(double nowSeconds) const;
     InFlightStatus EvaluateInFlightStatus(double nowSeconds, bool includeQueuedJobs);
-    void EnqueueDueCompiles(const std::vector<std::string>& duePaths);
+    void EnqueueDueCompiles(const std::vector<std::string>& duePaths,
+                            const std::unordered_map<std::string, bool>& shaderValidity);
+    // Test-compiles shader.glsl and updates its error markers. Main thread only.
+    bool ValidateWorkspaceShader(const std::string& workspaceName);
+    void UpdateSceneErrorMarkers(const CompileResult& result);
     void SubmitDueCompiles(double nowSeconds);
     void HandleCompileFailure(const CompileResult& result);
     void HandleCompileSuccess(const CompileResult& result);

@@ -392,15 +392,32 @@ std::shared_ptr<JitProgram> JitEngine::CompileFile(const std::string& filepath) 
     return CompileSource(filepath, userCode);
 }
 
-std::shared_ptr<JitProgram> JitEngine::CompileSource(const std::string& sourceName, const std::string& sourceCode) {
-    log(std::format("[JIT] Starting compilation for {}...", sourceName));
-    const std::string fullSource = preamble_ + "\n" + sourceCode;
+std::string JitEngine::WithPreamble(const std::string& sourceCode) const {
+    return preamble_ + "\n" + sourceCode;
+}
 
-    std::string preflightDiagnostics;
-    if (!RunPreflightSyntaxCheck(sourceName, fullSource, &preflightDiagnostics)) {
-        log(preflightDiagnostics);
+bool JitEngine::CheckSyntax(const std::string& sourceName,
+                            const std::string& sourceCode,
+                            std::string* outDiagnostics) {
+    std::string diagnostics;
+    const bool ok = RunPreflightSyntaxCheck(sourceName, WithPreamble(sourceCode), &diagnostics);
+    if (!ok) {
+        log(diagnostics);
+    }
+    if (outDiagnostics) {
+        *outDiagnostics = std::move(diagnostics);
+    }
+    return ok;
+}
+
+std::shared_ptr<JitProgram> JitEngine::CompileSource(const std::string& sourceName,
+                                                     const std::string& sourceCode,
+                                                     std::string* outDiagnostics) {
+    log(std::format("[JIT] Starting compilation for {}...", sourceName));
+    if (!CheckSyntax(sourceName, sourceCode, outDiagnostics)) {
         return nullptr;
     }
+    const std::string fullSource = WithPreamble(sourceCode);
 
     auto stagingInterpreter = createInterpreter();
     if (!stagingInterpreter) {
@@ -417,6 +434,9 @@ std::shared_ptr<JitProgram> JitEngine::CompileSource(const std::string& sourceNa
         msg = truncateDiagnostics(msg);
         
         log(std::format("[JIT Parse Error][{}]\n{}", sourceName, msg));
+        if (outDiagnostics) {
+            *outDiagnostics = msg;
+        }
         return nullptr;
     }
 
@@ -426,6 +446,9 @@ std::shared_ptr<JitProgram> JitEngine::CompileSource(const std::string& sourceNa
         llvm::raw_string_ostream os(msg);
         llvm::logAllUnhandledErrors(std::move(execErr), os);
         log(std::format("[JIT Execute Error][{}]\n{}", sourceName, os.str()));
+        if (outDiagnostics) {
+            *outDiagnostics = os.str();
+        }
         return nullptr;
     }
 

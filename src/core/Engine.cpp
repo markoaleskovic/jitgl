@@ -5,6 +5,7 @@
 #include "core/WorkspaceManager.h"
 #include "runtime/EngineContext.h"
 #include "jit/JitEngine.h"
+#include "diagnostics/CompileDiagnostics.h"
 #include "uniform/UniformParser.h"
 
 #include <glad/gl.h>
@@ -60,6 +61,8 @@ namespace {
 
     constexpr const char* WORKSPACE_DIR = JIT_PROJECT_BINARY_DIR "/workspace";
     constexpr const char* PREAMBLE_PATH = JIT_PROJECT_BINARY_DIR "/runtime/engine.hpp";
+    // Name clang reports for user code, set with #line in the generated source.
+    constexpr const char* USER_SOURCE_NAME = "scene.cpp";
     constexpr const char* SHOWCASE_WORKSPACE_NAME = "showcase";
     constexpr const char* SHOWCASE_SCENE_ASSET_PATH = JIT_PROJECT_BINARY_DIR "/assets/showcase_scene.cpp";
     constexpr const char* SHOWCASE_SHADER_ASSET_PATH = JIT_PROJECT_BINARY_DIR "/assets/showcase_shader.glsl";
@@ -134,66 +137,6 @@ namespace {
             return content;
         }
         return LoadTextFile(fallbackPath);
-    }
-
-    std::string trim(std::string value) {
-        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) {
-            value.erase(value.begin());
-        }
-        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
-            value.pop_back();
-        }
-        return value;
-    }
-
-    bool parseShaderSections(const std::string& shaderSource,
-                             std::string* vertexShaderOut,
-                             std::string* fragmentShaderOut) {
-        if (!vertexShaderOut || !fragmentShaderOut) {
-            return false;
-        }
-        vertexShaderOut->clear();
-        fragmentShaderOut->clear();
-
-        enum class Section {
-            None,
-            Vertex,
-            Fragment,
-        };
-
-        Section currentSection = Section::None;
-        std::size_t cursor = 0;
-
-        while (cursor <= shaderSource.size()) {
-            const std::size_t lineEnd = shaderSource.find('\n', cursor);
-            const std::size_t lineLength = (lineEnd == std::string::npos) ? (shaderSource.size() - cursor)
-                                                                           : (lineEnd - cursor);
-            const std::string line = shaderSource.substr(cursor, lineLength);
-            if (const std::string trimmedLine = trim(line); trimmedLine.rfind("#type", 0) == 0) {
-                if (trimmedLine.find("vertex") != std::string::npos) {
-                    currentSection = Section::Vertex;
-                } else if (trimmedLine.find("fragment") != std::string::npos) {
-                    currentSection = Section::Fragment;
-                } else {
-                    currentSection = Section::None;
-                }
-            } else {
-                if (currentSection == Section::Vertex) {
-                    *vertexShaderOut += line;
-                    *vertexShaderOut += '\n';
-                } else if (currentSection == Section::Fragment) {
-                    *fragmentShaderOut += line;
-                    *fragmentShaderOut += '\n';
-                }
-            }
-
-            if (lineEnd == std::string::npos) {
-                break;
-            }
-            cursor = lineEnd + 1;
-        }
-
-        return !vertexShaderOut->empty() && !fragmentShaderOut->empty();
     }
 
     std::string QuoteForPosixShell(const std::string& value) {
@@ -1292,15 +1235,9 @@ std::string Engine::BuildCompileSourceForWorkspace(const std::string& workspaceN
     }
 
     const auto& workspace = workspaceIt->second;
-    std::string vertexShader;
-    std::string fragmentShader;
-
+    // Broken or missing sections are reported by ValidateWorkspaceShader.
+    const ShaderSections sections = ParseShaderSections(workspace.shaderSource);
     std::ostringstream generatedSource;
-    if (!parseShaderSections(workspace.shaderSource, &vertexShader, &fragmentShader)) {
-        generatedSource << "#error \"shader.glsl must define '#type vertex' and '#type fragment' sections\"\n";
-        generatedSource << workspace.cppSource;
-        return generatedSource.str();
-    }
 
     // Inject parsed shader sources and hash into the generated C++ translation unit.
     const uint32_t shaderHash = static_cast<uint32_t>(std::hash<std::string>{}(workspace.shaderSource));
@@ -1309,13 +1246,15 @@ std::string Engine::BuildCompileSourceForWorkspace(const std::string& workspaceN
     generatedSource << "static const unsigned long long jitgl_workspace_state_abi_hash = "
                     << stateAbiHash << "ull;\n";
     generatedSource << "static const char* jitgl_workspace_vertex_shader_source = \""
-                    << escapeForCStringLiteral(vertexShader) << "\";\n";
+                    << escapeForCStringLiteral(sections.vertex.text) << "\";\n";
     generatedSource << "static const char* jitgl_workspace_fragment_shader_source = \""
-                    << escapeForCStringLiteral(fragmentShader) << "\";\n";
+                    << escapeForCStringLiteral(sections.fragment.text) << "\";\n";
     generatedSource << "#define JIT_WORKSPACE_VERTEX_SHADER jitgl_workspace_vertex_shader_source\n";
     generatedSource << "#define JIT_WORKSPACE_FRAGMENT_SHADER jitgl_workspace_fragment_shader_source\n";
     generatedSource << "#define JIT_WORKSPACE_SHADER_HASH jitgl_workspace_shader_hash\n";
     generatedSource << "#define JIT_WORKSPACE_STATE_ABI_HASH jitgl_workspace_state_abi_hash\n";
+    // Makes clang report line numbers as they appear in the editor.
+    generatedSource << "#line 1 \"" << USER_SOURCE_NAME << "\"\n";
     generatedSource << workspace.cppSource;
 
     return generatedSource.str();
@@ -1854,7 +1793,65 @@ Engine::InFlightStatus Engine::EvaluateInFlightStatus(double nowSeconds, bool in
     return status;
 }
 
-void Engine::EnqueueDueCompiles(const std::vector<std::string>& duePaths) {
+bool Engine::ValidateWorkspaceShader(const std::string& workspaceName) {
+    const auto workspaceIt = workspaces_.find(workspaceName);
+    if (workspaceIt == workspaces_.end()) {
+        return true;
+    }
+    const auto& workspace = workspaceIt->second;
+    const ShaderSections sections = ParseShaderSections(workspace.shaderSource);
+    ErrorMarkerMap markers;
+
+    const auto checkSection = [&](const ShaderSection& section, GLenum type, const char* label) {
+        if (section.text.empty()) {
+            const std::string message = std::string("shader.glsl must define a '#type ") + label + "' section";
+            AddErrorMarker(&markers, 1, message);
+            ui_->AddLogOutput("[GLSL Error][" + workspaceName + "] " + message);
+            return;
+        }
+
+        const GLuint shader = glCreateShader(type);
+        const char* source = section.text.c_str();
+        glShaderSource(shader, 1, &source, nullptr);
+        glCompileShader(shader);
+        GLint compiled = GL_FALSE;
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+        if (compiled != GL_TRUE) {
+            GLint logLength = 0;
+            glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLength);
+            std::string log(static_cast<std::size_t>(std::max(logLength, 1)), '\0');
+            GLsizei written = 0;
+            glGetShaderInfoLog(shader, static_cast<GLsizei>(log.size()), &written, log.data());
+            log.resize(static_cast<std::size_t>(std::max(written, 0)));
+
+            AddGlslErrors(log, section, label, &markers);
+            ui_->AddLogOutput("[GLSL Error][" + workspaceName + "] " + label + " shader:\n" + log);
+        }
+        glDeleteShader(shader);
+    };
+    checkSection(sections.vertex, GL_VERTEX_SHADER, "vertex");
+    checkSection(sections.fragment, GL_FRAGMENT_SHADER, "fragment");
+
+    ui_->SetErrorMarkers(workspace.shaderPath, markers);
+    return markers.empty();
+}
+
+void Engine::UpdateSceneErrorMarkers(const CompileResult& result) {
+    const auto workspaceIt = workspaces_.find(result.workspaceName);
+    const auto sourceIt = latestSources_.find(result.workspaceName);
+    if (workspaceIt == workspaces_.end() || sourceIt == latestSources_.end()) {
+        return;
+    }
+    // The user has typed since this compile started; its line numbers are stale.
+    if (std::hash<std::string>{}(sourceIt->second) != result.sourceHash) {
+        return;
+    }
+    ui_->SetErrorMarkers(workspaceIt->second.cppPath,
+                         ParseClangErrors(result.diagnostics, USER_SOURCE_NAME));
+}
+
+void Engine::EnqueueDueCompiles(const std::vector<std::string>& duePaths,
+                                const std::unordered_map<std::string, bool>& shaderValidity) {
     std::scoped_lock lock(compileMutex_);
     for (const auto& workspaceName : duePaths) {
         auto sourceIt = latestSources_.find(workspaceName);
@@ -1905,7 +1902,8 @@ void Engine::EnqueueDueCompiles(const std::vector<std::string>& duePaths) {
             sourceIt->second,
             sourceHash,
             stateAbiHashIt->second,
-            uniformDescriptorsIt->second
+            uniformDescriptorsIt->second,
+            shaderValidity.at(workspaceName)
         });
         pendingCompilesAt_.erase(workspaceName);
     }
@@ -1938,7 +1936,12 @@ void Engine::SubmitDueCompiles(double nowSeconds) {
         return;
     }
 
-    EnqueueDueCompiles(duePaths);
+    // Done here rather than per keystroke, so shader checks share the compile debounce.
+    std::unordered_map<std::string, bool> shaderValidity;
+    for (const auto& workspaceName : duePaths) {
+        shaderValidity[workspaceName] = ValidateWorkspaceShader(workspaceName);
+    }
+    EnqueueDueCompiles(duePaths, shaderValidity);
     compileCv_.notify_one();
     ui_->SetCompilationStatus(true, ActiveWorkspaceHasCompileError(), status.stalled);
 }
@@ -1964,7 +1967,13 @@ void Engine::CompileThreadMain(std::shared_ptr<std::atomic<bool>> running) {
         }
 
         // Heavy JIT/Clang work happens off the UI thread.
-        auto program = currentJit->CompileSource(job.sourceName, job.source);
+        std::string diagnostics;
+        std::shared_ptr<JitProgram> program;
+        if (job.shaderValid) {
+            program = currentJit->CompileSource(job.sourceName, job.source, &diagnostics);
+        } else {
+            currentJit->CheckSyntax(job.sourceName, job.source, &diagnostics);
+        }
         {
             std::scoped_lock lock(compileMutex_);
             inFlightSourceHashes_.erase(job.workspaceName);
@@ -1974,7 +1983,8 @@ void Engine::CompileThreadMain(std::shared_ptr<std::atomic<bool>> running) {
                 std::move(program),
                 job.sourceHash,
                 job.stateAbiHash,
-                std::move(job.uniformDescriptors)
+                std::move(job.uniformDescriptors),
+                std::move(diagnostics)
             });
         }
     }
@@ -2575,6 +2585,7 @@ void Engine::ProcessCompileResults() {
         if (!workspaces_.contains(result.workspaceName)) {
             continue;
         }
+        UpdateSceneErrorMarkers(result);
         if (!result.program) {
             HandleCompileFailure(result);
             continue;

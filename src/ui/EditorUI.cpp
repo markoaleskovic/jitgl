@@ -553,6 +553,15 @@ void EditorUI::UpdateDocumentContent(const std::string& filepath, const std::str
     existing->isDirty = false;
 }
 
+void EditorUI::SetErrorMarkers(const std::string& filepath, const std::map<int, std::string>& markers) {
+    for (auto& doc : openDocuments) {
+        if (doc.filepath == filepath) {
+            doc.editor.SetErrorMarkers(markers);
+            return;
+        }
+    }
+}
+
 void EditorUI::SetActiveDocument(const std::string& filepath) {
     activeDocumentPath_ = filepath;
     pendingDocumentSelectionPath_ = filepath;
