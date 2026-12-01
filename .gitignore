@@ -21,3 +21,4 @@ CMakeLists.txt.user
 /.cache
 /.codex
 /output.log
+/.codegraph
